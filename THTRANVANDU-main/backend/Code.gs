@@ -23,12 +23,12 @@ function setupSystem() {
 
   try {
     // 1. TẠO SHEET USERS
-    createSheetIfNotExists(ss, CONFIG.SHEET_USERS, ["Email", "Name", "Role", "Created_At"], "#0ea5e9");
+    createSheetIfNotExists(ss, CONFIG.SHEET_USERS, ["Email", "Name", "Role", "Created_At", "Avatar", "Class", "BirthDate"], "#0ea5e9");
     
     // Thêm Admin nếu chưa có
     var userSheet = ss.getSheetByName(CONFIG.SHEET_USERS);
     if (userSheet.getLastRow() <= 1) {
-       userSheet.appendRow([currentUserEmail, "Super Admin", "ADMIN", new Date()]);
+       userSheet.appendRow([currentUserEmail, "Super Admin", "ADMIN", new Date(), "", "", ""]);
     }
 
     // 2. TẠO SHEET POSTS
@@ -95,12 +95,60 @@ function doPost(e) {
       for (var i = 1; i < rows.length; i++) {
         var sheetEmail = String(rows[i][0]).toLowerCase().trim();
         if (sheetEmail === inputEmail) {
-          user = { email: rows[i][0], name: rows[i][1], role: rows[i][2] };
+          user = {
+            email: rows[i][0],
+            name: rows[i][1],
+            role: rows[i][2],
+            avatar: rows[i][4] || "",
+            className: rows[i][5] || "",
+            birthDate: rows[i][6] ? String(rows[i][6]) : ""
+          };
           break;
         }
       }
       if (user) return success({ user: user });
       return error("Email '" + inputEmail + "' chưa được cấp quyền.");
+    }
+
+    // --- 1B. UPDATE PROFILE / AVATAR ---
+    if (action === "UPDATE_PROFILE" || action === "UPDATE_AVATAR") {
+      var usersSheet = ss.getSheetByName(CONFIG.SHEET_USERS);
+      if (!usersSheet) return error("Lỗi: Chưa chạy setupSystem()");
+
+      // Đảm bảo đủ cột Avatar, Class, BirthDate
+      if (usersSheet.getLastColumn() < 7) {
+        usersSheet.getRange(1, 5, 1, 3).setValues([["Avatar", "Class", "BirthDate"]]);
+      }
+
+      var targetEmail = (data.email || "").toLowerCase().trim();
+      if (!targetEmail) return error("Thiếu email tài khoản.");
+
+      var rows = usersSheet.getDataRange().getValues();
+      var foundRow = -1;
+      for (var r = 1; r < rows.length; r++) {
+        if (String(rows[r][0]).toLowerCase().trim() === targetEmail) {
+          foundRow = r + 1;
+          break;
+        }
+      }
+
+      if (foundRow === -1) {
+        usersSheet.appendRow([
+          targetEmail,
+          data.name || targetEmail.split("@")[0],
+          "MEMBER",
+          new Date(),
+          data.avatarUrl || "",
+          data.className || "",
+          data.birthDate || ""
+        ]);
+      } else {
+        if (data.name) usersSheet.getRange(foundRow, 2).setValue(data.name);
+        if (data.avatarUrl !== undefined) usersSheet.getRange(foundRow, 5).setValue(data.avatarUrl);
+        if (data.className !== undefined) usersSheet.getRange(foundRow, 6).setValue(data.className);
+        if (data.birthDate !== undefined) usersSheet.getRange(foundRow, 7).setValue(data.birthDate);
+      }
+      return success({ message: "Profile updated" });
     }
 
     // --- 2. UPLOAD FILE ---

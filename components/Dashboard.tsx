@@ -1,34 +1,36 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { User, Club, Post, SubCategory, MediaItem, Comment } from '../types';
 import {
-  subscribeToClubs, subscribeToPosts, logoutUser,
-  addPost, deletePost, updatePost, uploadFileToStorage,
-  addClub, updateClub, deleteClub,
-  subscribeToSubCategories, addSubCategory, deleteSubCategory,
-  addComment, getComments,
-  changeUserAvatar,
+  subscribeToClubs, subscribeToPosts, logoutUser,
+  addPost, deletePost, updatePost, uploadFileToStorage,
+  addClub, updateClub, deleteClub,
+  subscribeToSubCategories, addSubCategory, deleteSubCategory,
+  addComment, getComments,
+  updateUserProfile,
 } from '../services/storage';
 import {
-  Menu, X, Plus, LogOut, Search, Image as ImageIcon,
-  Video, FileText, Bot, Trash2, Edit2,
-  Globe, ExternalLink, Save, ChevronRight, LayoutTemplate, PlayCircle,
-  Sun, Moon, Heart, MessageCircle, Send, Eye, Link as LinkIcon,
-  UserCircle, Shield, GraduationCap, Camera, Lock, Sparkles, HelpCircle,
-  Paperclip, MonitorPlay,
+  Menu, X, Plus, LogOut, Search, Image as ImageIcon,
+  Video, FileText, Bot, Trash2, Edit2,
+  Globe, ExternalLink, Save, ChevronRight, LayoutTemplate, PlayCircle,
+  Sun, Moon, Heart, MessageCircle, Send, Eye, Link as LinkIcon,
+  UserCircle, Shield, GraduationCap, Camera, Lock, Sparkles, HelpCircle,
+  Paperclip, MonitorPlay, Calendar, CheckCircle2, AlertCircle, RotateCcw, Volume2, VolumeX,
 } from 'lucide-react';
 import * as Icons from 'lucide-react';
 import { generateResponse } from '../services/geminiService';
+import CategoryLogo from './CategoryLogo';
+import backdropImg from '../src/assets/images/digital_school_backdrop_1796523615991.jpg';
 
 interface DashboardProps {
-  user: User;
-  onLogout: () => void;
+  user: User;
+  onLogout: () => void;
+  onUserUpdate?: (user: User) => void;
 }
 
-const AVAILABLE_ICONS = ['BookOpen', 'Calculator', 'Languages', 'Bot', 'Flag', 'Music', 'Palette', 'Dumbbell', 'Microscope', 'Globe', 'Cpu', 'Code', 'Heart', 'Star'];
+const AVAILABLE_ICONS = ['Flag', 'Rocket', 'Heart', 'Star', 'BookOpen', 'Palette', 'Bot', 'Sparkles', 'Globe', 'Music', 'Calculator', 'Languages', 'Microscope', 'Cpu', 'Code', 'Dumbbell'];
 
-const ClubIcon = ({ name, className }: { name: string, className?: string }) => {
-  const IconComponent = (Icons as any)[name] || Icons.HelpCircle;
-  return <IconComponent className={className} />;
+const ClubIcon = ({ name, clubName, size = 'sm', className }: { name: string; clubName?: string; size?: 'sm' | 'md' | 'lg'; className?: string }) => {
+  return <CategoryLogo icon={name} clubName={clubName} size={size} className={className} />;
 };
 
 // -------------------- URL HELPERS --------------------
@@ -97,22 +99,98 @@ type PendingItem =
   | { type: 'LINK', url: string, mediaType: MediaType };
 
 // -------------------- COMPONENT --------------------
-const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
-  const [clubs, setClubs] = useState<Club[]>([]);
-  const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
-  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string | null>(null);
-  const [isSidebarOpen, setSidebarOpen] = useState(true);
+const Dashboard: React.FC<DashboardProps> = ({ user, onLogout, onUserUpdate }) => {
+  const [currentUser, setCurrentUser] = useState<User>(user);
+  useEffect(() => { setCurrentUser(user); }, [user]);
 
-  const [showUploadModal, setShowUploadModal] = useState(false);
-  const [showAI, setShowAI] = useState(false);
-  const [showManageClubs, setShowManageClubs] = useState(false);
-  const [viewPost, setViewPost] = useState<Post | null>(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light');
+  const introAudioRef = useRef<HTMLAudioElement | null>(null);
+  const introInteractionHandledRef = useRef(false);
+  const [isIntroPlaying, setIsIntroPlaying] = useState(false);
 
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [isAvatarUploading, setIsAvatarUploading] = useState(false);
+  useEffect(() => {
+    const audio = new Audio('/assets/aistudio/gioi-tiheu_a675d819.mp3');
+    introAudioRef.current = audio;
+    introInteractionHandledRef.current = false;
+
+    const handlePlay = () => setIsIntroPlaying(true);
+    const handlePauseOrEnd = () => setIsIntroPlaying(false);
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePauseOrEnd);
+    audio.addEventListener('ended', handlePauseOrEnd);
+
+    let interactionCleanedUp = false;
+    let userDismissed = false;
+
+    const removeInteractionListeners = () => {
+      if (interactionCleanedUp) return;
+      interactionCleanedUp = true;
+      window.removeEventListener('pointerdown', playOnFirstInteraction);
+      window.removeEventListener('keydown', playOnFirstInteraction);
+    };
+
+    const playOnFirstInteraction = (event: Event) => {
+      removeInteractionListeners();
+      if (userDismissed || introInteractionHandledRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-intro-audio-toggle]')) return;
+      introInteractionHandledRef.current = true;
+      audio.play().catch(() => {});
+    };
+
+    audio.play()
+      .then(() => {
+        introInteractionHandledRef.current = true;
+      })
+      .catch(() => {
+        window.addEventListener('pointerdown', playOnFirstInteraction, { once: true });
+        window.addEventListener('keydown', playOnFirstInteraction, { once: true });
+      });
+
+    return () => {
+      userDismissed = true;
+      removeInteractionListeners();
+      audio.pause();
+      audio.currentTime = 0;
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePauseOrEnd);
+      audio.removeEventListener('ended', handlePauseOrEnd);
+      introAudioRef.current = null;
+    };
+  }, []);
+
+  const toggleIntroAudio = () => {
+    const audio = introAudioRef.current;
+    if (!audio) return;
+    introInteractionHandledRef.current = true;
+    if (audio.paused) {
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  };
+  const [clubs, setClubs] = useState<Club[]>([]);
+  const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string | null>(null);
+  const [isSidebarOpen, setSidebarOpen] = useState(true);
+
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [showAI, setShowAI] = useState(false);
+  const [showManageClubs, setShowManageClubs] = useState(false);
+  const [viewPost, setViewPost] = useState<Post | null>(null);
+
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [isAvatarUploading, setIsAvatarUploading] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileName, setProfileName] = useState(user.name);
+  const [profileClass, setProfileClass] = useState(user.className || '');
+  const [profileBirthDate, setProfileBirthDate] = useState(user.birthDate || '');
+  const [profileAvatarPreview, setProfileAvatarPreview] = useState(user.avatar);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [postComments, setPostComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -131,7 +209,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
   const [aiInput, setAiInput] = useState('');
   const [aiMessages, setAiMessages] = useState<{ role: 'user' | 'model', text: string }[]>([
-    { role: 'model', text: "Chào Thầy/Cô và các em học sinh! Tôi là trợ lý chuyên môn của CLB-Học sinh với trí tuệ nhân tạo AI 🤖." }
+    { role: 'model', text: "Chào Thầy/Cô và các em học sinh! Tôi là Trợ lý AI của CLB Đại Sứ Số Học Đường — Trường Tiểu học Trần Đại Nghĩa." }
   ]);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
@@ -182,86 +260,161 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     }
   };
 
-  const getRoleIcon = (role: string) => {
-    switch (role) {
-      case 'ADMIN': return <Shield size={16} className="text-rose-500" />;
-      case 'TEACHER': return <GraduationCap size={16} className="text-indigo-500" />;
-      default: return <UserCircle size={16} className="text-gray-500" />;
-    }
-  };
+  const getRoleIcon = (role: string) => {
+    switch (role) {
+      case 'ADMIN': return <Shield size={16} className="text-rose-500" />;
+      case 'TEACHER': return <GraduationCap size={16} className="text-indigo-500" />;
+      case 'MEMBER': return <UserCircle size={16} className="text-sky-600 dark:text-sky-400" />;
+      default: return <UserCircle size={16} className="text-gray-500" />;
+    }
+  };
 
-  // -------------------- AVATAR --------------------
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsAvatarUploading(true);
-    try {
-      await changeUserAvatar(file);
-      alert("Cập nhật ảnh thành công! Vui lòng tải lại trang.");
-      window.location.reload();
-    } catch (error: any) {
-      alert("Lỗi: " + error.message);
-    } finally {
-      setIsAvatarUploading(false);
-    }
-  };
+  const formatBirthDate = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return dateStr;
+  };
 
-  // -------------------- LIKE (FIX: không nhảy vào xem chi tiết) --------------------
-  const handleLikePost = async (post: Post, e?: React.MouseEvent) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation(); // ⭐ chặn click lên card
-    }
-    const currentLikedBy = post.likedBy || [];
-    const isLiked = currentLikedBy.includes(user.id);
-    const newLikedBy = isLiked ? currentLikedBy.filter(id => id !== user.id) : [...currentLikedBy, user.id];
-    const newLikeCount = Math.max(0, (post.likes || 0) + (isLiked ? -1 : 1));
+  const openProfileModal = () => {
+    setProfileName(currentUser.name);
+    setProfileClass(currentUser.className || '');
+    setProfileBirthDate(currentUser.birthDate || '');
+    setProfileAvatarPreview(currentUser.avatar);
+    setPendingAvatarFile(null);
+    setProfileMessage(null);
+    setShowProfileMenu(false);
+    setShowProfileModal(true);
+  };
 
-    const updatedPost = { ...post, likes: newLikeCount, likedBy: newLikedBy };
+  // -------------------- AVATAR & PROFILE --------------------
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsAvatarUploading(true);
+    setProfileMessage(null);
+    try {
+      const updated = await updateUserProfile({ avatarFile: file });
+      setCurrentUser(updated);
+      onUserUpdate?.(updated);
+      setProfileMessage({ type: 'success', text: 'Đã cập nhật ảnh đại diện!' });
+    } catch (error: any) {
+      setProfileMessage({ type: 'error', text: error?.message || 'Không thể cập nhật ảnh đại diện.' });
+    } finally {
+      setIsAvatarUploading(false);
+      e.target.value = '';
+    }
+  };
 
-    // update UI ngay
-    setPosts(prev => prev.map(p => p.id === post.id ? updatedPost : p));
-    if (viewPost?.id === post.id) setViewPost(updatedPost);
+  const handleProfileAvatarFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setProfileMessage({ type: 'error', text: 'Vui lòng chọn tệp hình ảnh hợp lệ.' });
+      e.target.value = '';
+      return;
+    }
+    setPendingAvatarFile(file);
+    setProfileMessage(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setProfileAvatarPreview(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
-    try {
-      await updatePost(updatedPost);
-    } catch (err) {
-      console.error("Lỗi like", err);
-    }
-  };
+  const handleResetAvatarToDefault = () => {
+    const targetName = profileName.trim() || currentUser.name;
+    setPendingAvatarFile(null);
+    setProfileAvatarPreview(`https://ui-avatars.com/api/?name=${encodeURIComponent(targetName)}&background=0284c7&color=fff`);
+    setProfileMessage(null);
+  };
 
-  // -------------------- SEND COMMENT (FIX: không bị thoát modal) --------------------
-  const handleSendComment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    e.stopPropagation(); // ⭐ ngăn nổi bọt lên backdrop
-    if (!newComment.trim() || !viewPost || user.role === 'GUEST') return;
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileName.trim()) {
+      setProfileMessage({ type: 'error', text: 'Vui lòng nhập họ và tên.' });
+      return;
+    }
+    setIsSavingProfile(true);
+    setProfileMessage(null);
+    try {
+      const updated = await updateUserProfile({
+        name: profileName,
+        className: profileClass,
+        birthDate: profileBirthDate,
+        avatarFile: pendingAvatarFile || undefined,
+        avatarUrl: !pendingAvatarFile ? profileAvatarPreview : undefined,
+      });
+      setCurrentUser(updated);
+      onUserUpdate?.(updated);
+      setPendingAvatarFile(null);
+      setProfileAvatarPreview(updated.avatar);
+      setProfileMessage({ type: 'success', text: 'Đã lưu thông tin cá nhân!' });
+    } catch (error: any) {
+      setProfileMessage({ type: 'error', text: error?.message || 'Lỗi khi lưu hồ sơ.' });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
-    setIsSendingComment(true);
+  // -------------------- LIKE (FIX: không nhảy vào xem chi tiết) --------------------
+  const handleLikePost = async (post: Post, e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation(); // ⭐ chặn click lên card
+    }
+    const currentLikedBy = post.likedBy || [];
+    const isLiked = currentLikedBy.includes(currentUser.id);
+    const newLikedBy = isLiked ? currentLikedBy.filter(id => id !== currentUser.id) : [...currentLikedBy, currentUser.id];
+    const newLikeCount = Math.max(0, (post.likes || 0) + (isLiked ? -1 : 1));
 
-    const commentData: Comment = {
-      id: Date.now().toString(),
-      postId: viewPost.id,
-      userId: user.id,
-      userName: user.name,
-      content: newComment.trim(),
-      createdAt: Date.now()
-    };
+    const updatedPost = { ...post, likes: newLikeCount, likedBy: newLikedBy };
 
-    try {
-      await addComment(commentData);
-      setPostComments(prev => [commentData, ...prev]);
-      setNewComment('');
+    // update UI ngay
+    setPosts(prev => prev.map(p => p.id === post.id ? updatedPost : p));
+    if (viewPost?.id === post.id) setViewPost(updatedPost);
 
-      const updatedPost = { ...viewPost, commentCount: (viewPost.commentCount || 0) + 1 };
-      setViewPost(updatedPost);
-      setPosts(prev => prev.map(p => p.id === updatedPost.id ? updatedPost : p));
-      await updatePost(updatedPost);
-    } catch (err) {
-      alert("Lỗi gửi bình luận");
-    } finally {
-      setIsSendingComment(false);
-    }
-  };
+    try {
+      await updatePost(updatedPost);
+    } catch (err) {
+      console.error("Lỗi like", err);
+    }
+  };
+
+  // -------------------- SEND COMMENT (FIX: không bị thoát modal) --------------------
+  const handleSendComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation(); // ⭐ ngăn nổi bọt lên backdrop
+    if (!newComment.trim() || !viewPost || currentUser.role === 'GUEST') return;
+
+    setIsSendingComment(true);
+
+    const commentData: Comment = {
+      id: Date.now().toString(),
+      postId: viewPost.id,
+      userId: currentUser.id,
+      userName: currentUser.name,
+      content: newComment.trim(),
+      createdAt: Date.now()
+    };
+
+    try {
+      await addComment(commentData);
+      setPostComments(prev => [commentData, ...prev]);
+      setNewComment('');
+
+      const updatedPost = { ...viewPost, commentCount: (viewPost.commentCount || 0) + 1 };
+      setViewPost(updatedPost);
+      setPosts(prev => prev.map(p => p.id === updatedPost.id ? updatedPost : p));
+      await updatePost(updatedPost);
+    } catch (err) {
+      alert("Lỗi gửi bình luận");
+    } finally {
+      setIsSendingComment(false);
+    }
+  };
 
   // -------------------- FILTERED POSTS --------------------
   const filteredPosts = useMemo(() => {
@@ -406,9 +559,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         clubId: targetClubId || (clubs[0]?.id || ''),
         subCategoryId: targetSubCategoryId || undefined,
 
-        userId: editingPostId ? (old?.userId || user.id) : user.id,
-        authorName: editingPostId ? (old?.authorName || user.name) : user.name,
-        authorAvatar: editingPostId ? (old?.authorAvatar || user.avatar) : user.avatar,
+        userId: editingPostId ? (old?.userId || currentUser.id) : currentUser.id,
+        authorName: editingPostId ? (old?.authorName || currentUser.name) : currentUser.name,
+        authorAvatar: editingPostId ? (old?.authorAvatar || currentUser.avatar) : currentUser.avatar,
 
         type: finalType,
         title: newPostTitle,
@@ -693,39 +846,45 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
   // -------------------- RENDER --------------------
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-slate-900 overflow-hidden text-gray-900 dark:text-white font-sans transition-colors duration-300">
+    <div className="flex h-screen bg-sky-50 dark:bg-slate-900 overflow-hidden text-slate-900 dark:text-white font-sans transition-colors duration-300">
       {/* SIDEBAR */}
-      <aside className={`${isSidebarOpen ? 'w-64' : 'w-0 md:w-20'} bg-white dark:bg-slate-800 border-r border-gray-200 dark:border-white/5 transition-all duration-300 flex flex-col z-20 absolute md:relative h-full`}>
-        <div className="p-4 flex items-center gap-3 border-b border-gray-100 dark:border-white/5 h-16">
-          <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shrink-0">
-            <Icons.School size={20} className="text-white" />
+      <aside className={`${isSidebarOpen ? 'w-64' : 'w-0 md:w-20'} bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-r border-sky-100 dark:border-white/5 transition-all duration-300 flex flex-col z-20 absolute md:relative h-full overflow-hidden`}>
+        <div className="p-4 flex items-center gap-3 border-b border-sky-100 dark:border-white/5 h-16 shrink-0">
+          <img
+            src="/assets/aistudio/logo_dai_su_so_f07b8927.jpg"
+            alt="Logo CLB Đại Sứ Số Học Đường"
+            referrerPolicy="no-referrer"
+            className="w-10 h-10 rounded-full object-cover shrink-0 shadow-sm border border-sky-200 dark:border-white/20 bg-white"
+          />
+          <div className={`min-w-0 transition-all ${!isSidebarOpen && 'md:hidden'}`}>
+            <p className="font-display font-bold text-sm leading-tight text-slate-900 dark:text-white truncate">CLB ĐẠI SỨ SỐ HỌC ĐƯỜNG</p>
+            <p className="text-[11px] font-medium text-sky-700 dark:text-sky-300 truncate">TH Trần Đại Nghĩa</p>
           </div>
-          <span className={`font-bold text-lg leading-tight transition-all ${!isSidebarOpen && 'md:hidden'}`}>CLB-Học sinh với trí tuệ nhân tạo AI</span>
         </div>
 
-        <div className="flex-1 overflow-y-auto py-4 px-2 space-y-1">
-          <button
-            onClick={() => { setSelectedClubId(null); setSelectedSubCategoryId(null); if (window.innerWidth < 768) setSidebarOpen(false); }}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${selectedClubId === null ? 'bg-primary text-white' : 'text-gray-600 dark:text-white/60 hover:bg-gray-100 dark:hover:bg-white/5 hover:text-primary dark:hover:text-white'}`}
-          >
-            <Icons.LayoutGrid size={20} className="shrink-0" />
-            <span className={`${!isSidebarOpen && 'md:hidden'}`}>Tổng quan</span>
-          </button>
+        <div className="flex-1 overflow-y-auto py-4 px-2.5 space-y-1.5">
+          <button
+            onClick={() => { setSelectedClubId(null); setSelectedSubCategoryId(null); if (window.innerWidth < 768) setSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl transition-all ${selectedClubId === null ? 'bg-gradient-to-r from-sky-500 to-cyan-500 text-white font-semibold shadow-sm shadow-sky-500/25' : 'text-slate-700 dark:text-white/75 hover:bg-sky-50 dark:hover:bg-white/5 hover:text-sky-700 dark:hover:text-white'}`}
+          >
+            <CategoryLogo icon="Overview" size="sm" />
+            <span className={`text-sm ${!isSidebarOpen && 'md:hidden'}`}>Tổng quan</span>
+          </button>
 
-          <div className="mt-4 mb-2 px-3 text-xs font-bold text-gray-400 dark:text-white/30 uppercase">
-            <span>Danh mục</span>
-          </div>
+          <div className="mt-4 mb-2 px-3 text-xs font-bold text-slate-400 dark:text-white/30 uppercase tracking-wider">
+            <span>Danh mục</span>
+          </div>
 
-          {clubs.map(club => (
-            <div key={club.id} className="mb-1">
-              <button
-                onClick={() => { setSelectedClubId(club.id); setSelectedSubCategoryId(null); if (window.innerWidth < 768) setSidebarOpen(false); }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${selectedClubId === club.id ? 'bg-indigo-50 dark:bg-white/10 text-primary dark:text-white border border-indigo-100 dark:border-white/10' : 'text-gray-600 dark:text-white/60 hover:bg-gray-100 dark:hover:bg-white/5 hover:text-primary dark:hover:text-white'}`}
-              >
-                <ClubIcon name={club.icon} className="shrink-0 w-5 h-5" />
-                <span className={`truncate text-sm flex-1 text-left ${!isSidebarOpen && 'md:hidden'}`}>{club.name}</span>
-                {selectedClubId === club.id && isSidebarOpen && <ChevronRight size={14} className="text-gray-400 dark:text-white/30" />}
-              </button>
+          {clubs.map(club => (
+            <div key={club.id} className="mb-1">
+              <button
+                onClick={() => { setSelectedClubId(club.id); setSelectedSubCategoryId(null); if (window.innerWidth < 768) setSidebarOpen(false); }}
+                className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl transition-all ${selectedClubId === club.id ? 'bg-sky-100/90 dark:bg-sky-500/20 text-sky-900 dark:text-white font-semibold border border-sky-200 dark:border-sky-400/30 shadow-xs' : 'text-slate-700 dark:text-white/75 hover:bg-sky-50/90 dark:hover:bg-white/5 hover:text-sky-800 dark:hover:text-white'}`}
+              >
+                <ClubIcon name={club.icon} clubName={club.name} size="sm" />
+                <span className={`truncate text-sm flex-1 text-left ${!isSidebarOpen && 'md:hidden'}`}>{club.name}</span>
+                {selectedClubId === club.id && isSidebarOpen && <ChevronRight size={14} className="text-sky-500 dark:text-white/40" />}
+              </button>
 
               {selectedClubId === club.id && isSidebarOpen && (
                 <div className="ml-4 pl-3 border-l border-gray-200 dark:border-white/10 mt-1 space-y-1 animate-fade-in">
@@ -746,15 +905,15 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         </div>
 
         <div className="p-4 border-t border-gray-100 dark:border-white/5 space-y-2">
-          {user.role === 'ADMIN' && (
-            <button
-              onClick={() => { setShowManageClubs(true); initCreateClub(); }}
-              className="flex items-center gap-3 text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 dark:hover:text-emerald-300 w-full px-2 py-2 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors"
-            >
-              <LayoutTemplate size={20} className="shrink-0" />
-              <span className={`${!isSidebarOpen && 'md:hidden'}`}>Quản lý hệ thống</span>
-            </button>
-          )}
+          {currentUser.role === 'ADMIN' && (
+            <button
+              onClick={() => { setShowManageClubs(true); initCreateClub(); }}
+              className="flex items-center gap-3 text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 dark:hover:text-emerald-300 w-full px-2 py-2 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors"
+            >
+              <LayoutTemplate size={20} className="shrink-0" />
+              <span className={`${!isSidebarOpen && 'md:hidden'}`}>Quản lý hệ thống</span>
+            </button>
+          )}
 
           <button
             onClick={handleLogout}
@@ -767,26 +926,53 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       </aside>
 
       {/* MAIN */}
-      <main className="flex-1 flex flex-col relative w-full">
-        <header className="h-16 bg-white/80 dark:bg-slate-800/50 backdrop-blur-md border-b border-gray-200 dark:border-white/5 flex items-center justify-between px-4 sticky top-0 z-10 transition-colors duration-300">
+      <main className="flex-1 flex flex-col relative w-full overflow-hidden">
+        <div aria-hidden="true" className="absolute inset-0 pointer-events-none z-0">
+          <img
+            src={backdropImg}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center opacity-40 dark:opacity-15"
+          />
+          <div className="absolute inset-0 bg-gradient-to-br from-sky-50/80 via-white/75 to-amber-50/80 dark:from-slate-900/92 dark:via-slate-900/88 dark:to-slate-950/92" />
+        </div>
+
+        <header className="h-16 bg-white/90 dark:bg-slate-800/85 backdrop-blur-md border-b border-sky-100 dark:border-white/5 flex items-center justify-between px-4 sticky top-0 z-10 transition-colors duration-300">
           <div className="flex items-center gap-3">
             <button onClick={() => setSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-gray-100 dark:hover:bg-white/10 rounded-lg">
               <Menu size={20} />
             </button>
 
-            <div className="flex flex-col">
-              <h2 className="text-lg font-medium truncate">
-                {selectedClubId ? clubs.find(c => c.id === selectedClubId)?.name : 'Tất cả hoạt động'}
-              </h2>
-              {selectedSubCategoryId && (
-                <span className="text-xs text-primary flex items-center gap-1">
-                  <ChevronRight size={10} /> {subCategories.find(s => s.id === selectedSubCategoryId)?.name}
-                </span>
-              )}
-            </div>
+            <div className="flex items-center gap-2.5">
+              <CategoryLogo
+                icon={selectedClubId ? (clubs.find(c => c.id === selectedClubId)?.icon || 'Star') : 'Overview'}
+                clubName={selectedClubId ? clubs.find(c => c.id === selectedClubId)?.name : undefined}
+                size="sm"
+              />
+              <div className="flex flex-col">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white truncate">
+                  {selectedClubId ? clubs.find(c => c.id === selectedClubId)?.name : 'Tất cả hoạt động'}
+                </h2>
+                {selectedSubCategoryId && (
+                  <span className="text-xs text-primary flex items-center gap-1">
+                    <ChevronRight size={10} /> {subCategories.find(s => s.id === selectedSubCategoryId)?.name}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              data-intro-audio-toggle="true"
+              onClick={toggleIntroAudio}
+              title={isIntroPlaying ? 'Tạm dừng âm thanh giới thiệu' : 'Phát âm thanh giới thiệu'}
+              className="p-2 text-gray-500 dark:text-white/60 hover:bg-gray-100 dark:hover:bg-white/10 rounded-lg transition-colors"
+            >
+              {isIntroPlaying ? <Volume2 size={20} className="text-green-600 dark:text-green-400" /> : <VolumeX size={20} />}
+            </button>
+
             <button onClick={toggleTheme} className="p-2 text-gray-500 dark:text-white/60 hover:bg-gray-100 dark:hover:bg-white/10 rounded-lg transition-colors">
               {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
             </button>
@@ -799,79 +985,170 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
               <span className="hidden md:inline text-xs font-bold">Trợ lý AI</span>
             </button>
 
-            {user.role !== 'GUEST' && (
-              <button
-                onClick={() => { resetUploadForm(); setShowUploadModal(true); }}
-                className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-              >
-                <Plus size={18} />
-                <span className="hidden sm:inline">Đăng bài</span>
-              </button>
-            )}
+            {currentUser.role !== 'GUEST' && (
+              <button
+                onClick={() => { resetUploadForm(); setShowUploadModal(true); }}
+                className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+              >
+                <Plus size={18} />
+                <span className="hidden sm:inline">Đăng bài</span>
+              </button>
+            )}
 
-            <div className="relative">
-              <button onClick={() => setShowProfileMenu(!showProfileMenu)} className="focus:outline-none">
-                <img src={user.avatar} alt={user.name} className="w-10 h-10 rounded-full border-2 border-white/20 hover:border-indigo-500 transition-colors" />
-              </button>
+            <div className="relative">
+              <button
+                onClick={() => { setProfileMessage(null); setShowProfileMenu(!showProfileMenu); }}
+                className="flex items-center gap-2 rounded-full focus:outline-none group"
+                title="Tài khoản cá nhân"
+              >
+                <img
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 rounded-full object-cover border-2 border-sky-200 dark:border-white/20 group-hover:border-sky-500 transition-colors bg-white"
+                />
+              </button>
 
-              {showProfileMenu && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setShowProfileMenu(false)} />
+              {showProfileMenu && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setShowProfileMenu(false)} />
 
-                  <div className="absolute right-0 mt-3 w-72 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-gray-100 dark:border-white/10 p-5 z-40 animate-fade-in">
-                    <div className="flex flex-col items-center">
-                      <div className="relative mb-3 group">
-                        <img src={user.avatar} className="w-20 h-20 rounded-full border-4 border-indigo-50 dark:border-white/5 object-cover" alt="" />
+                  <div className="absolute right-0 mt-3 w-80 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-sky-100 dark:border-white/10 p-5 z-40 animate-fade-in">
+                    <div className="flex flex-col items-center">
+                      <div className="relative mb-3 group">
+                        <img
+                          src={currentUser.avatar}
+                          referrerPolicy="no-referrer"
+                          className="w-20 h-20 rounded-full border-4 border-sky-50 dark:border-white/10 object-cover bg-white shadow-sm"
+                          alt={currentUser.name}
+                        />
 
-                        {user.role !== 'GUEST' && (
-                          <>
-                            <label htmlFor="avatar-upload" className="absolute bottom-0 right-0 bg-white dark:bg-slate-700 p-1.5 rounded-full border border-gray-100 dark:border-white/10 shadow-md cursor-pointer hover:bg-gray-100 dark:hover:bg-slate-600 transition-colors">
-                              {isAvatarUploading ? (
-                                <div className="w-3.5 h-3.5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                <Camera size={14} className="text-gray-600 dark:text-white" />
-                              )}
-                            </label>
-                            <input id="avatar-upload" type="file" hidden accept="image/*" onChange={handleAvatarChange} disabled={isAvatarUploading} />
-                          </>
-                        )}
-                      </div>
+                        {currentUser.role !== 'GUEST' && (
+                          <>
+                            <label
+                              htmlFor="avatar-upload"
+                              title="Đổi ảnh đại diện"
+                              className="absolute bottom-0 right-0 bg-white dark:bg-slate-700 p-1.5 rounded-full border border-sky-200 dark:border-white/15 shadow-md cursor-pointer hover:bg-sky-50 dark:hover:bg-slate-600 transition-colors"
+                            >
+                              {isAvatarUploading ? (
+                                <div className="w-3.5 h-3.5 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
+                              ) : (
+                                <Camera size={14} className="text-sky-600 dark:text-white" />
+                              )}
+                            </label>
+                            <input id="avatar-upload" type="file" hidden accept="image/*" onChange={handleAvatarChange} disabled={isAvatarUploading} />
+                          </>
+                        )}
+                      </div>
 
-                      <h3 className="font-bold text-lg text-gray-900 dark:text-white text-center">{user.name}</h3>
-                      <p className="text-sm text-gray-500 dark:text-white/60 mb-3 text-center break-all">{user.email}</p>
+                      <h3 className="font-bold text-lg text-slate-900 dark:text-white text-center">{currentUser.name}</h3>
+                      <p className="text-xs text-slate-500 dark:text-white/60 mb-2 text-center break-all">{currentUser.email}</p>
 
-                      <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-1 ${user.role === 'ADMIN'
-                        ? 'bg-rose-100 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400'
-                        : user.role === 'TEACHER'
-                          ? 'bg-indigo-100 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400'
-                          : 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-white/70'
-                        }`}
-                      >
-                        {getRoleIcon(user.role)} {getRoleLabel(user.role)}
-                      </span>
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider mb-3 text-slate-700 dark:text-slate-200">
+                        {getRoleIcon(currentUser.role)}
+                        <span>{getRoleLabel(currentUser.role)}</span>
+                      </div>
 
-                      <button
-                        onClick={handleLogout}
-                        className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors text-sm font-bold border border-rose-100 dark:border-rose-500/20"
-                      >
-                        <LogOut size={16} /> Đăng xuất
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
+                      {currentUser.role !== 'GUEST' && (
+                        <div className="w-full bg-sky-50/80 dark:bg-white/5 border border-sky-100 dark:border-white/10 rounded-xl p-3 mb-3 space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                              <GraduationCap size={14} className="text-sky-600 dark:text-sky-400" /> Lớp
+                            </span>
+                            <span className="font-semibold text-slate-800 dark:text-white">
+                              {currentUser.className ? currentUser.className : 'Chưa cập nhật'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                              <Calendar size={14} className="text-sky-600 dark:text-sky-400" /> Ngày sinh
+                            </span>
+                            <span className="font-semibold text-slate-800 dark:text-white">
+                              {currentUser.birthDate ? formatBirthDate(currentUser.birthDate) : 'Chưa cập nhật'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {profileMessage && (
+                        <div className={`w-full mb-3 px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 ${
+                          profileMessage.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                        }`}>
+                          {profileMessage.type === 'success' ? <CheckCircle2 size={14} className="shrink-0" /> : <AlertCircle size={14} className="shrink-0" />}
+                          <span>{profileMessage.text}</span>
+                        </div>
+                      )}
+
+                      {currentUser.role !== 'GUEST' && (
+                        <button
+                          type="button"
+                          onClick={openProfileModal}
+                          className="w-full flex items-center justify-center gap-2 py-2.5 mb-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white transition-colors text-sm font-bold shadow-sm"
+                        >
+                          <Edit2 size={15} /> Cập nhật hồ sơ &amp; ảnh
+                        </button>
+                      )}
+
+                      <button
+                        onClick={handleLogout}
+                        className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors text-sm font-bold border border-rose-200 dark:border-rose-500/20"
+                      >
+                        <LogOut size={16} /> Đăng xuất
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* POSTS GRID */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-gray-50 dark:bg-[#0f172a] transition-colors duration-300">
-          <div className="columns-1 md:columns-2 lg:columns-3 xl:columns-4 gap-6 space-y-6">
-            {filteredPosts.map(post => (
-              <div
-                key={post.id}
-                className="break-inside-avoid bg-white dark:bg-slate-800 border border-gray-200 dark:border-white/5 rounded-2xl overflow-hidden hover:border-primary/50 dark:hover:border-white/20 transition-all hover:-translate-y-1 group shadow-sm dark:shadow-none relative"
-              >
+        {/* POSTS GRID WITH BRIGHT DIGITAL TECH BACKDROP */}
+        <div className="flex-1 relative z-10 overflow-y-auto">
+          <div className="p-4 md:p-6">
+            {/* HERO BANNER */}
+            <div className="mb-6 rounded-2xl overflow-hidden bg-yellow-50/95 dark:bg-slate-800/90 border border-amber-200/90 dark:border-white/10 shadow-sm grid grid-cols-1 md:grid-cols-12 items-stretch">
+              <div className="md:col-span-7 p-5 md:p-6 flex items-center gap-4">
+                <img
+                  src="/assets/aistudio/logo_dai_su_so_f07b8927.jpg"
+                  alt="Ảnh đại diện CLB Đại Sứ Số Học Đường"
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover shrink-0 border-2 border-amber-200 dark:border-white/20 shadow-md bg-white"
+                />
+                <div className="flex flex-col justify-center min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 mb-1">
+                    <span>Trường Tiểu học Trần Đại Nghĩa</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{selectedClubId ? clubs.find(c => c.id === selectedClubId)?.name : 'Không gian học liệu số'}</span>
+                  </div>
+                  <h1 className="font-display text-xl sm:text-2xl font-extrabold text-green-700 dark:text-green-400 tracking-tight text-balance mb-1">
+                    CLB ĐẠI SỨ SỐ HỌC ĐƯỜNG
+                  </h1>
+                  <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed max-w-2xl">
+                    {selectedClubId
+                      ? (clubs.find(c => c.id === selectedClubId)?.description || 'Khám phá hoạt động và học liệu số cùng thầy cô và bạn bè.')
+                      : 'Nơi học sinh tiểu học khám phá công nghệ số, chia sẻ sản phẩm sáng tạo và kết nối cùng thầy cô, phụ huynh, bạn bè.'}
+                  </p>
+                </div>
+              </div>
+              <div className="md:col-span-5 relative flex items-center justify-center p-3 bg-gradient-to-br from-yellow-100/80 via-amber-50 to-sky-100/70 dark:from-slate-700 dark:to-slate-800">
+                <img
+                  src="/assets/aistudio/nen_moi_07f6b247.png"
+                  alt="CLB Đại Sứ Số Học Đường - Học hỏi, Sáng tạo, Làm chủ công nghệ"
+                  referrerPolicy="no-referrer"
+                  className="w-auto max-w-full max-h-[260px] object-contain rounded-xl shadow-sm"
+                />
+              </div>
+            </div>
+
+            <div className="columns-1 md:columns-2 lg:columns-3 xl:columns-4 gap-6 space-y-6">
+              {filteredPosts.map(post => (
+                <div
+                  key={post.id}
+                  className="break-inside-avoid bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm border border-sky-100 dark:border-white/5 rounded-2xl overflow-hidden hover:border-sky-400 dark:hover:border-white/20 transition-all hover:-translate-y-1 group shadow-sm relative"
+                >
                 {/* HEADER (KHÔNG CLICK MỞ POST - tránh nhảy khi bấm nút) */}
                 <div className="p-4 flex items-center gap-3 z-30 relative pointer-events-auto">
                   <img src={post.authorAvatar} className="w-8 h-8 rounded-full object-cover" alt="" />
@@ -881,7 +1158,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                   </div>
 
                   <div className="flex gap-1">
-                    {(user.role === 'ADMIN' || user.id === post.userId) && (
+                    {(currentUser.role === 'ADMIN' || currentUser.id === post.userId) && (
                       <>
                         <button
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); initEditPost(post); }}
@@ -910,16 +1187,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
                   {/* FOOTER BUTTONS */}
                   <div className="mt-4 flex flex-wrap items-center gap-3 relative z-30 pointer-events-auto">
-                    <button
-                      onClick={(e) => handleLikePost(post, e)}
-                      className={`flex items-center gap-1 text-xs font-bold transition-colors ${(post.likedBy || []).includes(user.id)
-                        ? "text-rose-500"
-                        : "text-gray-500 hover:text-rose-500 dark:text-white/50 dark:hover:text-rose-400"
-                        }`}
-                    >
-                      <Heart size={16} className={(post.likedBy || []).includes(user.id) ? "fill-rose-500" : ""} />
-                      {post.likes > 0 ? post.likes : "Thả tim"}
-                    </button>
+                    <button
+                      onClick={(e) => handleLikePost(post, e)}
+                      className={`flex items-center gap-1 text-xs font-bold transition-colors ${(post.likedBy || []).includes(currentUser.id)
+                        ? "text-rose-500"
+                        : "text-gray-500 hover:text-rose-500 dark:text-white/50 dark:hover:text-rose-400"
+                        }`}
+                    >
+                      <Heart size={16} className={(post.likedBy || []).includes(currentUser.id) ? "fill-rose-500" : ""} />
+                      {post.likes > 0 ? post.likes : "Thả tim"}
+                    </button>
 
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); openPostDetail(post); }}
@@ -938,19 +1215,20 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     </button>
                   </div>
 
-                  <div className="mt-3 pt-3 border-t border-gray-100 dark:border-white/5 flex gap-2">
-                    <span className={`text-[10px] px-2 py-1 rounded-full uppercase font-bold tracking-wider ${post.type === 'VIDEO'
-                      ? 'bg-rose-50 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center gap-2 text-xs">
+                    <span className={`font-bold ${post.type === 'VIDEO'
+                      ? 'text-rose-600 dark:text-rose-400'
                       : post.type === 'EMBED'
-                        ? 'bg-orange-50 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400'
+                        ? 'text-amber-600 dark:text-amber-400'
                         : post.type === 'DOCUMENT'
-                          ? 'bg-indigo-50 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400'
-                          : 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                          ? 'text-sky-600 dark:text-sky-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
                       }`}
                     >
-                      {post.type === 'MIXED' ? 'Album' : (post.type === 'EMBED' ? 'WEBSITE' : (post.type === 'DOCUMENT' ? 'TÀI LIỆU' : post.type))}
+                      {post.type === 'MIXED' ? 'Album' : (post.type === 'EMBED' ? 'Website' : (post.type === 'DOCUMENT' ? 'Tài liệu' : post.type === 'VIDEO' ? 'Video' : 'Hình ảnh'))}
                     </span>
-                    <span className="text-xs text-gray-400 dark:text-white/30 truncate max-w-[100px]">
+                    <span aria-hidden="true" className="text-slate-300 dark:text-white/20">·</span>
+                    <span className="text-slate-500 dark:text-white/40 truncate max-w-[140px]">
                       {clubs.find(c => c.id === post.clubId)?.name}
                     </span>
                   </div>
@@ -960,14 +1238,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           </div>
 
           {filteredPosts.length === 0 && (
-            <div className="text-center py-20">
-              <div className="w-20 h-20 bg-gray-100 dark:bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Search className="text-gray-400 dark:text-white/20" size={40} />
+            <div className="text-center py-12 px-6 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-sky-100 dark:border-white/10 rounded-2xl max-w-md mx-auto mt-6 shadow-sm">
+              <div className="w-16 h-16 bg-sky-100 dark:bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Search className="text-sky-600 dark:text-white/30" size={32} />
               </div>
-              <h3 className="text-xl font-bold text-gray-500 dark:text-white/50">Chưa có bài đăng nào</h3>
+              <h3 className="text-lg font-bold text-slate-800 dark:text-white/80">Chưa có bài đăng nào</h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Hãy chọn mục khác hoặc đăng bài mới để chia sẻ cùng CLB nhé.</p>
             </div>
           )}
         </div>
+      </div>
 
         {/* AI PANEL */}
         {showAI && (
@@ -1214,14 +1494,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
               <div className="flex-1 overflow-y-auto p-2 space-y-2">
                 {clubs.map(club => (
-                  <div
-                    key={club.id}
-                    onClick={() => initEditClub(club)}
-                    className={`p-3 rounded-xl cursor-pointer flex items-center gap-3 transition-colors ${editingClub?.id === club.id ? 'bg-primary text-white' : 'text-gray-700 dark:text-white hover:bg-gray-200 dark:hover:bg-white/5'}`}
-                  >
-                    <ClubIcon name={club.icon} className="w-5 h-5 opacity-70" />
-                    <div className="flex-1 min-w-0"><p className="font-medium text-sm truncate">{club.name}</p></div>
-                  </div>
+                  <div
+                    key={club.id}
+                    onClick={() => initEditClub(club)}
+                    className={`p-2.5 rounded-xl cursor-pointer flex items-center gap-3 transition-colors ${editingClub?.id === club.id ? 'bg-primary text-white' : 'text-gray-700 dark:text-white hover:bg-gray-200 dark:hover:bg-white/5'}`}
+                  >
+                    <ClubIcon name={club.icon} clubName={club.name} size="sm" />
+                    <div className="flex-1 min-w-0"><p className="font-medium text-sm truncate">{club.name}</p></div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -1258,21 +1538,21 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-gray-500 dark:text-white/50 mb-1">Biểu tượng</label>
-                        <div className="grid grid-cols-7 gap-2">
-                          {AVAILABLE_ICONS.map(icon => (
-                            <button
-                              type="button"
-                              key={icon}
-                              onClick={() => setEditingClub({ ...editingClub, icon })}
-                              className={`p-2 rounded-lg flex items-center justify-center transition-all ${editingClub.icon === icon ? 'bg-primary text-white scale-110 shadow-lg' : 'bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-white/40 hover:bg-gray-200 dark:hover:bg-white/10'}`}
-                            >
-                              <ClubIcon name={icon} className="w-5 h-5" />
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 dark:text-white/50 mb-1.5">Biểu tượng ngộ nghĩnh</label>
+                        <div className="grid grid-cols-8 gap-2">
+                          {AVAILABLE_ICONS.map(icon => (
+                            <button
+                              type="button"
+                              key={icon}
+                              onClick={() => setEditingClub({ ...editingClub, icon })}
+                              className={`p-1.5 rounded-xl flex items-center justify-center transition-all ${editingClub.icon === icon ? 'bg-sky-100 dark:bg-sky-500/30 ring-2 ring-sky-500 scale-110 shadow-md' : 'bg-gray-100 dark:bg-white/5 hover:bg-sky-50 dark:hover:bg-white/10'}`}
+                            >
+                              <ClubIcon name={icon} size="sm" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
                       <div>
                         <label className="block text-xs font-medium text-gray-500 dark:text-white/50 mb-1">Ảnh bìa</label>
@@ -1409,80 +1689,234 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                 </div>
 
                 <div className="flex items-center gap-4 mt-4 pt-4 border-t border-gray-100 dark:border-white/5">
-                  <button
-                    onClick={(e) => handleLikePost(viewPost, e)}
-                    className={`flex items-center gap-2 font-bold transition-colors ${(viewPost.likedBy || []).includes(user.id) ? "text-rose-500" : "text-gray-600 hover:text-rose-500 dark:text-white/60 dark:hover:text-rose-400"}`}
-                  >
-                    <Heart size={16} className={(viewPost.likedBy || []).includes(user.id) ? "fill-rose-500" : ""} /> {viewPost.likes || 0}
-                  </button>
+                  <button
+                    onClick={(e) => handleLikePost(viewPost, e)}
+                    className={`flex items-center gap-2 font-bold transition-colors ${(viewPost.likedBy || []).includes(currentUser.id) ? "text-rose-500" : "text-gray-600 hover:text-rose-500 dark:text-white/60 dark:hover:text-rose-400"}`}
+                  >
+                    <Heart size={16} className={(viewPost.likedBy || []).includes(currentUser.id) ? "fill-rose-500" : ""} /> {viewPost.likes || 0}
+                  </button>
 
-                  <div className="flex items-center gap-2 font-bold text-gray-600 dark:text-white/60">
-                    <MessageCircle size={16} /> {postComments.length}
-                  </div>
+                  <div className="flex items-center gap-2 font-bold text-gray-600 dark:text-white/60">
+                    <MessageCircle size={16} /> {postComments.length}
+                  </div>
 
-                  <div className="flex-1" />
+                  <div className="flex-1" />
 
-                  {(user.role === 'ADMIN' || user.id === viewPost.userId) && (
-                    <div className="flex gap-2">
-                      <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); initEditPost(viewPost); setViewPost(null); }} className="text-gray-400 hover:text-sky-500 dark:text-white/20 dark:hover:text-sky-400">
-                        <Edit2 size={20} />
-                      </button>
-                      <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDeletePost(viewPost.id); }} className="text-gray-400 hover:text-rose-500 dark:text-white/20 dark:hover:text-rose-400">
-                        <Trash2 size={20} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+                  {(currentUser.role === 'ADMIN' || currentUser.id === viewPost.userId) && (
+                    <div className="flex gap-2">
+                      <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); initEditPost(viewPost); setViewPost(null); }} className="text-gray-400 hover:text-sky-500 dark:text-white/20 dark:hover:text-sky-400">
+                        <Edit2 size={20} />
+                      </button>
+                      <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDeletePost(viewPost.id); }} className="text-gray-400 hover:text-rose-500 dark:text-white/20 dark:hover:text-rose-400">
+                        <Trash2 size={20} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gray-50 dark:bg-black/20">
-                {postComments.length === 0 ? (
-                  <div className="text-center text-gray-400 dark:text-white/30 text-sm py-4">Chưa có bình luận nào. Hãy là người đầu tiên!</div>
-                ) : (
-                  postComments.map(comment => (
-                    <div key={comment.id} className="flex gap-3">
-                      <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(comment.userName)}&background=random`} className="w-8 h-8 rounded-full" alt="" />
-                      <div className="flex-1">
-                        <div className="bg-white dark:bg-white/10 p-3 rounded-2xl rounded-tl-none">
-                          <p className="font-bold text-xs text-gray-900 dark:text-white mb-1">{comment.userName}</p>
-                          <p className="text-sm text-gray-700 dark:text-white/90">{comment.content}</p>
-                        </div>
-                        <p className="text-[10px] text-gray-400 dark:text-white/30 mt-1 ml-1">
-                          {new Date(comment.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </p>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gray-50 dark:bg-black/20">
+                {postComments.length === 0 ? (
+                  <div className="text-center text-gray-400 dark:text-white/30 text-sm py-4">Chưa có bình luận nào. Hãy là người đầu tiên!</div>
+                ) : (
+                  postComments.map(comment => (
+                    <div key={comment.id} className="flex gap-3">
+                      <img
+                        src={comment.userId === currentUser.id ? currentUser.avatar : `https://ui-avatars.com/api/?name=${encodeURIComponent(comment.userName)}&background=random`}
+                        referrerPolicy="no-referrer"
+                        className="w-8 h-8 rounded-full object-cover"
+                        alt={comment.userName}
+                      />
+                      <div className="flex-1">
+                        <div className="bg-white dark:bg-white/10 p-3 rounded-2xl rounded-tl-none">
+                          <p className="font-bold text-xs text-gray-900 dark:text-white mb-1">{comment.userName}</p>
+                          <p className="text-sm text-gray-700 dark:text-white/90">{comment.content}</p>
+                        </div>
+                        <p className="text-[10px] text-gray-400 dark:text-white/30 mt-1 ml-1">
+                          {new Date(comment.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
 
-              {user.role !== 'GUEST' ? (
-                <form onSubmit={handleSendComment} className="p-4 border-t border-gray-200 dark:border-white/10 bg-white dark:bg-slate-800 flex gap-2">
-                  <input
-                    value={newComment}
-                    onChange={e => setNewComment(e.target.value)}
-                    placeholder="Viết bình luận..."
-                    className="flex-1 bg-gray-100 dark:bg-black/20 border-none rounded-full px-4 py-2 text-sm focus:ring-2 focus:ring-primary outline-none text-gray-900 dark:text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newComment.trim() || isSendingComment}
-                    className="p-2 bg-primary hover:bg-primary/90 text-white rounded-full disabled:opacity-50 transition-colors"
-                  >
-                    <Send size={18} />
-                  </button>
-                </form>
-              ) : (
-                <div className="p-4 text-center text-xs text-gray-500 border-t border-gray-100 dark:border-white/5 dark:text-white/40 flex items-center justify-center gap-2">
-                  <Lock size={14} /> Chế độ khách: Chỉ xem và thả tim
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+              {currentUser.role !== 'GUEST' ? (
+                <form onSubmit={handleSendComment} className="p-4 border-t border-gray-200 dark:border-white/10 bg-white dark:bg-slate-800 flex gap-2">
+                  <input
+                    value={newComment}
+                    onChange={e => setNewComment(e.target.value)}
+                    placeholder="Viết bình luận..."
+                    className="flex-1 bg-gray-100 dark:bg-black/20 border-none rounded-full px-4 py-2 text-sm focus:ring-2 focus:ring-primary outline-none text-gray-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newComment.trim() || isSendingComment}
+                    className="p-2 bg-primary hover:bg-primary/90 text-white rounded-full disabled:opacity-50 transition-colors"
+                  >
+                    <Send size={18} />
+                  </button>
+                </form>
+              ) : (
+                <div className="p-4 text-center text-xs text-gray-500 border-t border-gray-100 dark:border-white/5 dark:text-white/40 flex items-center justify-center gap-2">
+                  <Lock size={14} /> Chế độ khách: Chỉ xem và thả tim
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PERSONAL PROFILE MODAL */}
+      {showProfileModal && (
+        <div
+          className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowProfileModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-slate-800 rounded-3xl border border-sky-100 dark:border-white/10 shadow-2xl p-6 animate-fade-in max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">Thông tin cá nhân</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Cập nhật ảnh đại diện, lớp học và ngày sinh</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-white/70"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              {/* Avatar preview & controls */}
+              <div className="flex flex-col items-center py-2">
+                <div className="relative mb-3">
+                  <img
+                    src={profileAvatarPreview}
+                    alt={profileName || currentUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-24 h-24 rounded-full object-cover border-4 border-sky-100 dark:border-white/10 shadow-md bg-white"
+                  />
+                  <label
+                    htmlFor="profile-modal-avatar"
+                    className="absolute bottom-0 right-0 bg-sky-600 hover:bg-sky-700 text-white p-2 rounded-full shadow-md cursor-pointer transition-colors border-2 border-white dark:border-slate-800"
+                    title="Chọn ảnh mới"
+                  >
+                    <Camera size={15} />
+                  </label>
+                  <input
+                    id="profile-modal-avatar"
+                    type="file"
+                    hidden
+                    accept="image/*"
+                    onChange={handleProfileAvatarFileSelect}
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <label
+                    htmlFor="profile-modal-avatar"
+                    className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    Tải ảnh từ thiết bị
+                  </label>
+                  <span aria-hidden="true" className="text-slate-300 dark:text-white/20">·</span>
+                  <button
+                    type="button"
+                    onClick={handleResetAvatarToDefault}
+                    className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-white flex items-center gap-1"
+                  >
+                    <RotateCcw size={12} /> Ảnh mặc định
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Họ và tên</label>
+                <input
+                  type="text"
+                  required
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  placeholder="Nhập họ và tên..."
+                  className="w-full bg-sky-50/60 dark:bg-black/20 border border-sky-200 dark:border-white/10 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Lớp</label>
+                  <input
+                    type="text"
+                    value={profileClass}
+                    onChange={(e) => setProfileClass(e.target.value)}
+                    placeholder="VD: 4A, 5B..."
+                    className="w-full bg-sky-50/60 dark:bg-black/20 border border-sky-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Ngày sinh</label>
+                  <input
+                    type="date"
+                    value={profileBirthDate}
+                    onChange={(e) => setProfileBirthDate(e.target.value)}
+                    className="w-full bg-sky-50/60 dark:bg-black/20 border border-sky-200 dark:border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10 rounded-xl p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Email tài khoản</span>
+                  <span className="font-medium text-slate-800 dark:text-white truncate">{currentUser.email}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Vai trò</span>
+                  <span className="font-semibold text-slate-800 dark:text-white">{getRoleLabel(currentUser.role)}</span>
+                </div>
+              </div>
+
+              {profileMessage && (
+                <div className={`px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                  profileMessage.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                }`}>
+                  {profileMessage.type === 'success' ? <CheckCircle2 size={15} className="shrink-0" /> : <AlertCircle size={15} className="shrink-0" />}
+                  <span>{profileMessage.text}</span>
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 text-slate-700 dark:text-white/80 font-semibold text-sm hover:bg-slate-50 dark:hover:bg-white/5 transition-colors"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-sky-600/20 transition-all"
+                >
+                  {isSavingProfile ? (
+                    <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <Save size={16} />
+                  )}
+                  Lưu thông tin
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
 
 export default Dashboard;

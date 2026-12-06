@@ -1,4 +1,4 @@
-export type UserRole = 'ADMIN' | 'TEACHER' | 'GUEST';
+export type UserRole = 'ADMIN' | 'TEACHER' | 'MEMBER' | 'GUEST';
 
 export interface User {
     id: string;
@@ -6,6 +6,8 @@ export interface User {
     name: string;
     avatar: string;
     role: UserRole;
+    className?: string;
+    birthDate?: string;
 }
 
 export interface Club {
@@ -40,15 +42,12 @@ export interface Post {
     type: PostType;
     title: string;
     content: string;
-    mediaUrl?: string; 
-    mediaItems?: MediaItem[]; 
+    mediaUrl?: string;
+    mediaItems?: MediaItem[];
     createdAt: number;
     likes: number;
-    
-    // --- THÊM DÒNG NÀY ---
-    likedBy?: string[]; // Lưu danh sách ID người đã like
-    
-    commentCount?: number; 
+    likedBy?: string[];
+    commentCount?: number;
 }
 
 export interface Comment {

@@ -3,6 +3,7 @@ import { INITIAL_CLUBS, INITIAL_POSTS, INITIAL_SUB_CATEGORIES, GOOGLE_APPS_SCRIP
 
 const STORAGE_KEYS = {
     USER: 'tvd_user',
+    USER_PROFILES: 'tvd_user_profiles',
     POSTS: 'tvd_posts',
     CLUBS: 'tvd_clubs',
     SUB_CATEGORIES: 'tvd_sub_categories',
@@ -112,6 +113,41 @@ const fileToBase64 = (file: File): Promise<string> => new Promise((resolve, reje
     const reader = new FileReader(); reader.readAsDataURL(file); reader.onload = () => resolve(reader.result as string); reader.onerror = error => reject(error); 
 });
 
+const compressAvatarToDataUrl = (file: File, maxSize = 256): Promise<string> => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let { width, height } = img;
+            if (width > height) {
+                if (width > maxSize) {
+                    height = Math.round((height * maxSize) / width);
+                    width = maxSize;
+                }
+            } else {
+                if (height > maxSize) {
+                    width = Math.round((width * maxSize) / height);
+                    height = maxSize;
+                }
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                resolve(reader.result as string);
+                return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = () => reject(new Error('Không thể đọc định dạng ảnh này.'));
+        img.src = reader.result as string;
+    };
+    reader.onerror = () => reject(new Error('Lỗi đọc file ảnh.'));
+    reader.readAsDataURL(file);
+});
+
 export const uploadFileToStorage = async (file: File): Promise<string> => {
     if (file.size > 25 * 1024 * 1024) throw new Error("File quá lớn (>25MB).");
     try {
@@ -122,42 +158,171 @@ export const uploadFileToStorage = async (file: File): Promise<string> => {
     } catch (error: any) { throw new Error(`Lỗi tải file: ${error.message}`); }
 };
 
+type StoredProfileMap = Record<string, Partial<User>>;
+
+const getSavedProfileForEmail = (email: string): Partial<User> => {
+    const map = getLocalData<StoredProfileMap>(STORAGE_KEYS.USER_PROFILES, {});
+    return map[email.toLowerCase().trim()] || {};
+};
+
+const saveProfileForEmail = (email: string, profile: Partial<User>) => {
+    const normalized = email.toLowerCase().trim();
+    const map = getLocalData<StoredProfileMap>(STORAGE_KEYS.USER_PROFILES, {});
+    map[normalized] = { ...(map[normalized] || {}), ...profile };
+    setLocalData(STORAGE_KEYS.USER_PROFILES, map);
+};
+
 // --- AUTH ---
-export const loginWithSchoolAccount = async (email: string, name: string): Promise<User> => {
+export const loginWithSchoolAccount = async (
+    email: string,
+    name: string,
+    extraProfile?: { className?: string; birthDate?: string }
+): Promise<User> => {
     const normalizedEmail = email.toLowerCase().trim();
+    const savedProfile = getSavedProfileForEmail(normalizedEmail);
+    const cleanedClass = extraProfile?.className?.trim();
+    const cleanedBirthDate = extraProfile?.birthDate?.trim();
+
     try {
         const result = await callScriptApi('LOGIN', { email: normalizedEmail });
         if (result && result.user) {
-            const user: User = { ...result.user, id: result.user.email.replace(/[^a-zA-Z0-9]/g, ''), avatar: result.user.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(result.user.name)}&background=0ea5e9&color=fff` };
+            const resolvedName = savedProfile.name || result.user.name || name || normalizedEmail.split('@')[0];
+            const user: User = {
+                ...result.user,
+                id: result.user.email.replace(/[^a-zA-Z0-9]/g, ''),
+                name: resolvedName,
+                avatar: savedProfile.avatar || result.user.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(resolvedName)}&background=0284c7&color=fff`,
+                className: cleanedClass || savedProfile.className || result.user.className || '',
+                birthDate: cleanedBirthDate || savedProfile.birthDate || result.user.birthDate || '',
+            };
+            saveProfileForEmail(normalizedEmail, {
+                name: user.name,
+                avatar: user.avatar,
+                className: user.className,
+                birthDate: user.birthDate,
+            });
             setLocalData(STORAGE_KEYS.USER, user);
             return user;
         }
     } catch (e: any) { console.warn("Login Online failed, falling back...", e.message); }
-    await new Promise(resolve => setTimeout(resolve, 800));
-    let role: 'ADMIN' | 'TEACHER' | 'GUEST' = 'GUEST';
-    if (normalizedEmail.includes('admin') || normalizedEmail === 'hieutruong@tvd.edu.vn') role = 'ADMIN'; else if (normalizedEmail.endsWith('@tvd.edu.vn') || normalizedEmail.includes('gv')) role = 'TEACHER';
-    const user: User = { id: normalizedEmail.replace(/[^a-zA-Z0-9]/g, ''), email: normalizedEmail, name: name || email.split('@')[0], avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0ea5e9&color=fff`, role: role };
+
+    await new Promise(resolve => setTimeout(resolve, 400));
+    let role: 'ADMIN' | 'TEACHER' | 'MEMBER' = 'MEMBER';
+    if (normalizedEmail.includes('admin') || normalizedEmail === 'hieutruong@tdn.edu.vn' || normalizedEmail === 'hieutruong@tvd.edu.vn') {
+        role = 'ADMIN';
+    } else if (normalizedEmail.endsWith('@tdn.edu.vn') || normalizedEmail.endsWith('@tvd.edu.vn') || normalizedEmail.includes('gv')) {
+        role = 'TEACHER';
+    }
+
+    const displayName = name?.trim() || savedProfile.name || normalizedEmail.split('@')[0];
+    const user: User = {
+        id: normalizedEmail.replace(/[^a-zA-Z0-9]/g, ''),
+        email: normalizedEmail,
+        name: displayName,
+        avatar: savedProfile.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff`,
+        role,
+        className: cleanedClass || savedProfile.className || '',
+        birthDate: cleanedBirthDate || savedProfile.birthDate || '',
+    };
+    saveProfileForEmail(normalizedEmail, {
+        name: user.name,
+        avatar: user.avatar,
+        className: user.className,
+        birthDate: user.birthDate,
+    });
     setLocalData(STORAGE_KEYS.USER, user);
     return user;
 };
 
 export const loginAsGuest = async (): Promise<User> => {
     const guestId = 'guest_' + Math.floor(Math.random() * 1000000);
-    const user: User = { id: guestId, email: 'guest@anonymous', name: 'Khách tham quan', avatar: `https://ui-avatars.com/api/?name=Guest&background=6366f1&color=fff`, role: 'GUEST' };
+    const user: User = { id: guestId, email: 'guest@anonymous', name: 'Khách tham quan', avatar: `https://ui-avatars.com/api/?name=Guest&background=0ea5e9&color=fff`, role: 'GUEST' };
     setLocalData(STORAGE_KEYS.USER, user);
     return user;
 };
+
 export const logoutUser = async () => { localStorage.removeItem(STORAGE_KEYS.USER); window.location.reload(); };
-export const changeUserAvatar = async (file: File): Promise<string> => {
+
+export const updateUserProfile = async (updates: {
+    name?: string;
+    className?: string;
+    birthDate?: string;
+    avatarFile?: File;
+    avatarUrl?: string;
+}): Promise<User> => {
     const savedUser = getLocalData<User | null>(STORAGE_KEYS.USER, null);
     if (!savedUser) throw new Error("Chưa đăng nhập.");
-    if (savedUser.role === 'GUEST') throw new Error("Khách không thể đổi ảnh đại diện.");
-    const newAvatarUrl = await uploadFileToStorage(file);
-    await callScriptApi('UPDATE_AVATAR', { email: savedUser.email, avatarUrl: newAvatarUrl });
-    const updatedUser = { ...savedUser, avatar: newAvatarUrl };
+    if (savedUser.role === 'GUEST') throw new Error("Tài khoản Khách không thể cập nhật hồ sơ cá nhân.");
+
+    let nextAvatar = updates.avatarUrl !== undefined ? updates.avatarUrl : savedUser.avatar;
+
+    if (updates.avatarFile) {
+        if (!updates.avatarFile.type.startsWith('image/')) {
+            throw new Error("Vui lòng chọn tệp hình ảnh hợp lệ.");
+        }
+        try {
+            nextAvatar = await uploadFileToStorage(updates.avatarFile);
+        } catch (err) {
+            // Fallback nén ảnh cục bộ để tài khoản cá nhân luôn cập nhật được ảnh đại diện ngay cả khi không có quyền Drive
+            nextAvatar = await compressAvatarToDataUrl(updates.avatarFile);
+        }
+    }
+
+    const nextName = updates.name !== undefined && updates.name.trim() ? updates.name.trim() : savedUser.name;
+    const nextClass = updates.className !== undefined ? updates.className.trim() : (savedUser.className || '');
+    const nextBirthDate = updates.birthDate !== undefined ? updates.birthDate.trim() : (savedUser.birthDate || '');
+
+    const updatedUser: User = {
+        ...savedUser,
+        name: nextName,
+        avatar: nextAvatar,
+        className: nextClass,
+        birthDate: nextBirthDate,
+    };
+
     setLocalData(STORAGE_KEYS.USER, updatedUser);
-    return newAvatarUrl;
+    saveProfileForEmail(savedUser.email, {
+        name: updatedUser.name,
+        avatar: updatedUser.avatar,
+        className: updatedUser.className,
+        birthDate: updatedUser.birthDate,
+    });
+
+    // Đồng bộ tên và ảnh đại diện mới trên các bài đăng của chính người dùng trong bộ nhớ
+    const posts = getLocalData<Post[]>(STORAGE_KEYS.POSTS, INITIAL_POSTS);
+    let postsChanged = false;
+    const updatedPosts = posts.map(p => {
+        if (p.userId === updatedUser.id) {
+            postsChanged = true;
+            return { ...p, authorName: updatedUser.name, authorAvatar: updatedUser.avatar };
+        }
+        return p;
+    });
+    if (postsChanged) {
+        setLocalData(STORAGE_KEYS.POSTS, updatedPosts);
+        notifyPostSubscribers();
+    }
+
+    try {
+        await callScriptApi('UPDATE_PROFILE', {
+            email: updatedUser.email,
+            name: updatedUser.name,
+            avatarUrl: updatedUser.avatar,
+            className: updatedUser.className,
+            birthDate: updatedUser.birthDate,
+        });
+    } catch (e) {
+        // Bỏ qua nếu backend Apps Script chưa bật action UPDATE_PROFILE, dữ liệu cục bộ vẫn được lưu đầy đủ
+    }
+
+    return updatedUser;
 };
+
+export const changeUserAvatar = async (file: File): Promise<string> => {
+    const updatedUser = await updateUserProfile({ avatarFile: file });
+    return updatedUser.avatar;
+};
+
 export const subscribeToAuth = (callback: (user: User | null) => void) => { const user = getLocalData<User | null>(STORAGE_KEYS.USER, null); callback(user); return () => {}; };
 
 // --- DATA MANAGERS ---
